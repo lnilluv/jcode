@@ -973,6 +973,36 @@ fn normalize_skill_search_text(text: &str) -> String {
 mod tests {
     use super::*;
 
+    fn lock_env() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+        LOCK.get_or_init(|| std::sync::Mutex::new(()))
+            .lock()
+            .expect("lock skill test environment")
+    }
+
+    struct EnvVarGuard {
+        key: &'static str,
+        previous: Option<std::ffi::OsString>,
+    }
+
+    impl EnvVarGuard {
+        fn set(key: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
+            let previous = std::env::var_os(key);
+            crate::env::set_var(key, value);
+            Self { key, previous }
+        }
+    }
+
+    impl Drop for EnvVarGuard {
+        fn drop(&mut self) {
+            if let Some(previous) = self.previous.take() {
+                crate::env::set_var(self.key, previous);
+            } else {
+                crate::env::remove_var(self.key);
+            }
+        }
+    }
+
     #[test]
     fn external_skill_sources_are_enabled_by_default() {
         assert!(external_skill_sources_enabled_for(None));
@@ -986,6 +1016,21 @@ mod tests {
         for value in ["0", "false", "no", "off", " OFF "] {
             assert!(!external_skill_sources_enabled_for(Some(value)));
         }
+    }
+
+    #[test]
+    fn jcode_only_mode_excludes_external_global_skills() {
+        let _env_lock = lock_env();
+        let temp = tempfile::tempdir().expect("create temporary Jcode home");
+        let _home = EnvVarGuard::set("JCODE_HOME", temp.path());
+        let _external = EnvVarGuard::set("JCODE_EXTERNAL_SKILLS", "off");
+
+        write_test_skill(temp.path(), "", "jcode-owned");
+        write_test_skill(temp.path(), "external/.agents", "external-agent");
+
+        let registry = SkillRegistry::load_global().expect("load isolated skills");
+        assert!(registry.contains("jcode-owned"));
+        assert!(!registry.contains("external-agent"));
     }
 
     fn test_skill(name: &str, description: &str, content: &str) -> Skill {
