@@ -43,6 +43,24 @@ pub struct SkillRegistry {
 /// defensively but with a bound to avoid walking arbitrarily deep trees.
 const PLUGIN_SCAN_MAX_DEPTH: usize = 5;
 
+/// Whether compatibility skill sources from other agent harnesses are enabled.
+///
+/// External sources remain enabled by default for backwards compatibility.
+/// Set `JCODE_EXTERNAL_SKILLS=off` to load only Jcode-owned global and
+/// project-local skill directories.
+fn external_skill_sources_enabled() -> bool {
+    external_skill_sources_enabled_for(std::env::var("JCODE_EXTERNAL_SKILLS").ok().as_deref())
+}
+
+fn external_skill_sources_enabled_for(value: Option<&str>) -> bool {
+    !value.is_some_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "no" | "off"
+        )
+    })
+}
+
 impl SkillRegistry {
     /// Process-wide shared mutable registry used by both `skill_manage` and
     /// direct slash invocation paths. Keeping a single registry prevents slash
@@ -93,6 +111,10 @@ impl SkillRegistry {
     /// Import skills from Claude Code and Codex CLI on first run.
     /// Only runs if ~/.jcode/skills/ doesn't exist yet.
     fn import_from_external() {
+        if !external_skill_sources_enabled() {
+            return;
+        }
+
         let jcode_skills = match crate::storage::jcode_dir() {
             Ok(dir) => dir.join("skills"),
             Err(_) => return,
@@ -236,10 +258,12 @@ impl SkillRegistry {
 
         let mut registry = Self::default();
 
-        // Load skills provided by Claude Code plugins/marketplace installs
-        // first, so explicit jcode/agents skills with the same name win below.
-        if let Some(plugins_root) = Self::claude_plugins_root() {
-            registry.load_plugin_skills_from_root(&plugins_root);
+        if external_skill_sources_enabled() {
+            // Load skills provided by Claude Code plugins/marketplace installs
+            // first, so explicit jcode/agents skills with the same name win below.
+            if let Some(plugins_root) = Self::claude_plugins_root() {
+                registry.load_plugin_skills_from_root(&plugins_root);
+            }
         }
 
         // Load from ~/.jcode/skills/ (jcode's own global skills)
@@ -250,11 +274,13 @@ impl SkillRegistry {
             }
         }
 
-        // Load from ~/.agents/skills/ (shared cross-tool `.agents` convention)
-        if let Ok(agents_skills) = crate::storage::user_home_path(".agents/skills")
-            && agents_skills.exists()
-        {
-            registry.load_from_dir(&agents_skills)?;
+        if external_skill_sources_enabled() {
+            // Load from ~/.agents/skills/ (shared cross-tool `.agents` convention)
+            if let Ok(agents_skills) = crate::storage::user_home_path(".agents/skills")
+                && agents_skills.exists()
+            {
+                registry.load_from_dir(&agents_skills)?;
+            }
         }
 
         Ok(registry)
@@ -310,16 +336,18 @@ impl SkillRegistry {
             self.load_from_dir(&local_jcode)?;
         }
 
-        // Load from ./.agents/skills/ (shared cross-tool `.agents` convention)
-        let local_agents = Self::project_local_dir(working_dir, ".agents");
-        if local_agents.exists() {
-            self.load_from_dir(&local_agents)?;
-        }
+        if external_skill_sources_enabled() {
+            // Load from ./.agents/skills/ (shared cross-tool `.agents` convention)
+            let local_agents = Self::project_local_dir(working_dir, ".agents");
+            if local_agents.exists() {
+                self.load_from_dir(&local_agents)?;
+            }
 
-        // Fallback: ./.claude/skills/ (project-local Claude skills for compatibility)
-        let local_claude = Self::project_local_dir(working_dir, ".claude");
-        if local_claude.exists() {
-            self.load_from_dir(&local_claude)?;
+            // Fallback: ./.claude/skills/ (project-local Claude skills for compatibility)
+            let local_claude = Self::project_local_dir(working_dir, ".claude");
+            if local_claude.exists() {
+                self.load_from_dir(&local_claude)?;
+            }
         }
 
         Ok(())
@@ -588,10 +616,12 @@ impl SkillRegistry {
 
         let mut count = 0;
 
-        // Load skills provided by Claude Code plugins/marketplace installs
-        // first, so explicit jcode/agents skills with the same name win below.
-        if let Some(plugins_root) = Self::claude_plugins_root() {
-            count += self.load_plugin_skills_from_root(&plugins_root);
+        if external_skill_sources_enabled() {
+            // Load skills provided by Claude Code plugins/marketplace installs
+            // first, so explicit jcode/agents skills with the same name win below.
+            if let Some(plugins_root) = Self::claude_plugins_root() {
+                count += self.load_plugin_skills_from_root(&plugins_root);
+            }
         }
 
         // Load from ~/.jcode/skills/ (jcode's own global skills)
@@ -602,11 +632,13 @@ impl SkillRegistry {
             }
         }
 
-        // Load from ~/.agents/skills/ (shared cross-tool `.agents` convention)
-        if let Ok(agents_skills) = crate::storage::user_home_path(".agents/skills")
-            && agents_skills.exists()
-        {
-            count += self.load_from_dir_count(&agents_skills)?;
+        if external_skill_sources_enabled() {
+            // Load from ~/.agents/skills/ (shared cross-tool `.agents` convention)
+            if let Ok(agents_skills) = crate::storage::user_home_path(".agents/skills")
+                && agents_skills.exists()
+            {
+                count += self.load_from_dir_count(&agents_skills)?;
+            }
         }
 
         Ok(count)
@@ -940,6 +972,21 @@ fn normalize_skill_search_text(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_skill_sources_are_enabled_by_default() {
+        assert!(external_skill_sources_enabled_for(None));
+        assert!(external_skill_sources_enabled_for(Some("")));
+        assert!(external_skill_sources_enabled_for(Some("on")));
+        assert!(external_skill_sources_enabled_for(Some("true")));
+    }
+
+    #[test]
+    fn external_skill_sources_can_be_disabled() {
+        for value in ["0", "false", "no", "off", " OFF "] {
+            assert!(!external_skill_sources_enabled_for(Some(value)));
+        }
+    }
 
     fn test_skill(name: &str, description: &str, content: &str) -> Skill {
         Skill {
