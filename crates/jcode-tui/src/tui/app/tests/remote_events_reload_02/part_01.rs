@@ -918,6 +918,7 @@ fn test_handle_remote_disconnect_flushes_streaming_text_and_sets_reconnect_state
     app.auth_catalog_refresh_pending = true;
     app.status = ProcessingStatus::Streaming;
     app.current_message_id = Some(7);
+    app.pending_remote_model_catalog_request = Some(11);
     app.rate_limit_pending_message = Some(PendingRemoteMessage {
         content: "retry me".to_string(),
         images: vec![],
@@ -936,6 +937,7 @@ fn test_handle_remote_disconnect_flushes_streaming_text_and_sets_reconnect_state
     assert!(!app.auth_catalog_refresh_pending);
     assert!(matches!(app.status, ProcessingStatus::Idle));
     assert!(app.current_message_id.is_none());
+    assert!(app.pending_remote_model_catalog_request.is_none());
     assert!(app.rate_limit_pending_message.is_none());
     assert!(app.streaming.streaming_text.is_empty());
     assert_eq!(state.disconnect_msg_idx, Some(1));

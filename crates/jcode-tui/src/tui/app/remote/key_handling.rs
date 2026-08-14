@@ -244,7 +244,7 @@ pub(in crate::tui::app) async fn handle_remote_key(
     modifiers: KeyModifiers,
     remote: &mut RemoteConnection,
 ) -> Result<()> {
-    handle_remote_key_internal(app, code, modifiers, remote, None).await
+    handle_remote_key_with_catalog_refresh(app, code, modifiers, remote, None).await
 }
 
 pub(in crate::tui::app) async fn handle_remote_key_event(
@@ -252,7 +252,7 @@ pub(in crate::tui::app) async fn handle_remote_key_event(
     event: KeyEvent,
     remote: &mut RemoteConnection,
 ) -> Result<()> {
-    handle_remote_key_internal(
+    handle_remote_key_with_catalog_refresh(
         app,
         event.code,
         event.modifiers,
@@ -260,6 +260,30 @@ pub(in crate::tui::app) async fn handle_remote_key_event(
         input::text_input_for_key_event(&event),
     )
     .await
+}
+
+async fn handle_remote_key_with_catalog_refresh(
+    app: &mut App,
+    code: KeyCode,
+    modifiers: KeyModifiers,
+    remote: &mut RemoteConnection,
+    text_input: Option<String>,
+) -> Result<()> {
+    let model_preview_was_open = app.runtime_model_picker_preview_is_open();
+    let result = handle_remote_key_internal(app, code, modifiers, remote, text_input).await;
+    if result.is_ok() && !model_preview_was_open && app.runtime_model_picker_preview_needs_catalog()
+    {
+        request_model_catalog_once(app, remote).await;
+    }
+    result
+}
+
+async fn request_model_catalog_once(app: &mut App, remote: &mut RemoteConnection) {
+    if app.pending_remote_model_catalog_request.is_none()
+        && let Ok(id) = remote.request_model_catalog().await
+    {
+        app.pending_remote_model_catalog_request = Some(id);
+    }
 }
 
 async fn handle_remote_key_internal(
@@ -1051,7 +1075,7 @@ async fn handle_remote_key_internal(
                     // when the bus push is downgraded and no usable local
                     // catalog cache exists (otherwise every row is a
                     // placeholder "remote-catalog" entry).
-                    let _ = remote.request_model_catalog().await;
+                    request_model_catalog_once(app, remote).await;
                     app.set_status_notice("Refreshing model catalog...");
                     app.open_model_picker();
                     return Ok(());

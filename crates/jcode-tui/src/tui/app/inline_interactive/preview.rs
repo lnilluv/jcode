@@ -161,6 +161,18 @@ impl App {
         }
     }
 
+    pub(crate) fn runtime_model_picker_preview_is_open(&self) -> bool {
+        self.inline_interactive_state
+            .as_ref()
+            .is_some_and(|picker| picker.preview && picker_is_runtime_model_picker(picker))
+    }
+
+    pub(crate) fn runtime_model_picker_preview_needs_catalog(&self) -> bool {
+        self.runtime_model_picker_preview_is_open()
+            && self.remote_model_options.is_empty()
+            && self.pending_remote_model_catalog_request.is_none()
+    }
+
     pub(crate) fn activate_picker_from_preview(&mut self) -> bool {
         if !self
             .inline_interactive_state

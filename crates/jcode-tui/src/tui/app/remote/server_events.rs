@@ -1208,10 +1208,13 @@ pub(in crate::tui::app) fn handle_server_event(
             completed_current_message || auto_poked
         }
         ServerEvent::Error {
+            id,
             message,
             retry_after_secs,
-            ..
         } => {
+            if app.pending_remote_model_catalog_request == Some(id) {
+                app.pending_remote_model_catalog_request = None;
+            }
             // The server rejects a Message request with this error while its
             // previous turn is still running. This typically happens when a
             // reload/reconnect raced the turn-end dispatch: the history
@@ -1499,6 +1502,7 @@ pub(in crate::tui::app) fn handle_server_event(
             false
         }
         ServerEvent::History {
+            id,
             messages,
             images,
             session_id,
@@ -1533,6 +1537,9 @@ pub(in crate::tui::app) fn handle_server_event(
             side_panel,
             ..
         } => {
+            if app.pending_remote_model_catalog_request == Some(id) {
+                app.pending_remote_model_catalog_request = None;
+            }
             let prev_session_id = app.remote_session_id.clone();
             let history_message_count = messages.len();
             let history_mcp_count = mcp_servers.len();
@@ -1719,6 +1726,7 @@ pub(in crate::tui::app) fn handle_server_event(
             }
             if catalog_outcome.catalog_changed {
                 app.persist_remote_model_catalog_cache();
+                app.refresh_open_model_picker_after_catalog_update();
             }
             app.remote_skills = skills;
             app.invalidate_command_candidates_cache();

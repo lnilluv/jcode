@@ -1087,6 +1087,10 @@ fn remote_model_picker_preview_requests_detailed_catalog() {
                 .await
                 .expect("typing /model should succeed");
         }
+        assert!(
+            app.runtime_model_picker_preview_is_open(),
+            "typing /model should open the runtime model picker preview"
+        );
 
         let mut line = String::new();
         tokio::time::timeout(
@@ -1096,6 +1100,67 @@ fn remote_model_picker_preview_requests_detailed_catalog() {
         .await
         .expect("opening the remote model preview should request the detailed catalog")
         .expect("catalog request should be readable by peer");
+
+        app.handle_remote_key(KeyCode::Char('d'), KeyModifiers::NONE, &mut remote)
+            .await
+            .expect("typing a model filter should succeed");
+        let mut duplicate = String::new();
+        assert!(
+            tokio::time::timeout(
+                std::time::Duration::from_millis(30),
+                reader.read_line(&mut duplicate),
+            )
+            .await
+            .is_err(),
+            "filtering an open model preview must not request the catalog again"
+        );
+
+        app.handle_remote_key(KeyCode::Esc, KeyModifiers::NONE, &mut remote)
+            .await
+            .expect("closing the model preview should succeed");
+        app.input.clear();
+        app.cursor_pos = 0;
+        app.sync_model_picker_preview_from_input();
+        for c in "/model".chars() {
+            app.handle_remote_key(KeyCode::Char(c), KeyModifiers::NONE, &mut remote)
+                .await
+                .expect("reopening /model should succeed");
+        }
+        assert!(
+            tokio::time::timeout(
+                std::time::Duration::from_millis(30),
+                reader.read_line(&mut duplicate),
+            )
+            .await
+            .is_err(),
+            "reopening the picker while the first catalog request is pending must not duplicate it"
+        );
+
+        app.remote_model_options = vec![crate::provider::ModelRoute {
+            model: "deepseek-v4-flash".to_string(),
+            provider: "ollama-cloud".to_string(),
+            api_method: "openai-compatible:ollama-cloud".to_string(),
+            available: true,
+            detail: String::new(),
+            cheapness: None,
+        }];
+        app.input.clear();
+        app.cursor_pos = 0;
+        app.sync_model_picker_preview_from_input();
+        for c in "/model".chars() {
+            app.handle_remote_key(KeyCode::Char(c), KeyModifiers::NONE, &mut remote)
+                .await
+                .expect("reopening /model should succeed");
+        }
+        assert!(
+            tokio::time::timeout(
+                std::time::Duration::from_millis(30),
+                reader.read_line(&mut duplicate),
+            )
+            .await
+            .is_err(),
+            "reopening a hydrated model preview must not request the catalog again"
+        );
         line
     });
 

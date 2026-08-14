@@ -47,6 +47,129 @@ fn test_handle_server_event_available_models_updated_replaces_remote_model_catal
 }
 
 #[test]
+fn test_handle_server_event_history_rebuilds_open_model_picker_with_detailed_routes() {
+    with_temp_jcode_home(|| {
+        let mut app = create_test_app();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _guard = rt.enter();
+        let mut remote = crate::tui::backend::RemoteConnection::dummy();
+
+        app.is_remote = true;
+        app.remote_session_id = Some("test-session".to_string());
+        app.remote_provider_name = Some("OpenAI".to_string());
+        app.remote_provider_model = Some("deepseek-v4-flash".to_string());
+        app.remote_available_entries = vec!["deepseek-v4-flash".to_string()];
+        app.remote_model_options = vec![crate::provider::ModelRoute {
+            model: "deepseek-v4-flash".to_string(),
+            provider: "OpenAI".to_string(),
+            api_method: "remote-catalog".to_string(),
+            available: true,
+            detail: "refreshing route details…".to_string(),
+            cheapness: None,
+        }];
+        app.open_model_picker();
+        app.pending_remote_model_catalog_request = Some(1);
+        remote.mark_history_loaded();
+
+        app.handle_server_event(
+            crate::protocol::ServerEvent::History {
+                id: 1,
+                session_id: "test-session".to_string(),
+                messages: Vec::new(),
+                images: Vec::new(),
+                provider_name: Some("OpenAI".to_string()),
+                provider_model: Some("deepseek-v4-flash".to_string()),
+                available_models: vec!["deepseek-v4-flash".to_string()],
+                available_model_routes: vec![crate::provider::ModelRoute {
+                    model: "deepseek-v4-flash".to_string(),
+                    provider: "ollama-cloud".to_string(),
+                    api_method: "openai-compatible:ollama-cloud".to_string(),
+                    available: true,
+                    detail: String::new(),
+                    cheapness: None,
+                }],
+                mcp_servers: Vec::new(),
+                skills: Vec::new(),
+                total_tokens: None,
+                token_usage_totals: None,
+                all_sessions: Vec::new(),
+                client_count: None,
+                is_canary: None,
+                server_version: None,
+                server_name: None,
+                server_icon: None,
+                server_has_update: None,
+                was_interrupted: None,
+                reload_recovery: None,
+                connection_type: None,
+                status_detail: None,
+                upstream_provider: None,
+                resolved_credential: None,
+                reasoning_effort: None,
+                service_tier: None,
+                subagent_model: None,
+                autoreview_enabled: None,
+                autojudge_enabled: None,
+                compaction_mode: Default::default(),
+                activity: None,
+                side_panel: Default::default(),
+            },
+            &mut remote,
+        );
+
+        let picker = app
+            .inline_interactive_state
+            .as_ref()
+            .expect("picker should remain open after the detailed catalog response");
+        assert!(
+            app.pending_remote_model_catalog_request.is_none(),
+            "the matching detailed response should finish the in-flight request"
+        );
+        assert!(
+            picker.entries.iter().all(|entry| {
+                entry
+                    .options
+                    .iter()
+                    .all(|route| route.api_method != "remote-catalog")
+            }),
+            "the open picker should not retain placeholder routes"
+        );
+        assert!(
+            picker.entries.iter().any(|entry| {
+                entry.options.iter().any(|route| {
+                    route.provider == "ollama-cloud"
+                        && route.api_method == "openai-compatible:ollama-cloud"
+                })
+            }),
+            "the open picker should expose the detailed provider route"
+        );
+    });
+}
+
+#[test]
+fn test_handle_server_event_catalog_error_allows_retry() {
+    let mut app = create_test_app();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let _guard = rt.enter();
+    let mut remote = crate::tui::backend::RemoteConnection::dummy();
+    app.pending_remote_model_catalog_request = Some(7);
+
+    app.handle_server_event(
+        crate::protocol::ServerEvent::Error {
+            id: 7,
+            message: "catalog unavailable".to_string(),
+            retry_after_secs: None,
+        },
+        &mut remote,
+    );
+
+    assert!(
+        app.pending_remote_model_catalog_request.is_none(),
+        "a failed catalog request should not block a later retry"
+    );
+}
+
+#[test]
 fn test_refresh_model_list_command_shows_summary_and_status_notice() {
     let mut app = create_refresh_summary_test_app(crate::provider::ModelCatalogRefreshSummary {
         model_count_before: 12,
