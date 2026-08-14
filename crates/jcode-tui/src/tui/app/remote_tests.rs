@@ -1062,6 +1062,50 @@ fn forward_pending_reasoning_effort_sends_effort_request_to_server() {
     );
 }
 
+#[test]
+fn remote_model_picker_preview_requests_detailed_catalog() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    use tokio::io::AsyncBufReadExt;
+
+    let mut app = create_test_app();
+    app.is_remote = true;
+    app.remote_provider_name = Some("OpenAI".to_string());
+    app.remote_provider_model = Some("gpt-5.6-sol".to_string());
+    app.remote_available_entries = vec!["deepseek-v4-flash".to_string()];
+
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let line = rt.block_on(async {
+        let mut remote = crate::tui::backend::RemoteConnection::dummy();
+        let peer = remote
+            .take_dummy_peer()
+            .expect("dummy remote should retain peer stream");
+        let (reader, _writer) = peer.into_split();
+        let mut reader = tokio::io::BufReader::new(reader);
+
+        for c in "/model".chars() {
+            app.handle_remote_key(KeyCode::Char(c), KeyModifiers::NONE, &mut remote)
+                .await
+                .expect("typing /model should succeed");
+        }
+
+        let mut line = String::new();
+        tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            reader.read_line(&mut line),
+        )
+        .await
+        .expect("opening the remote model preview should request the detailed catalog")
+        .expect("catalog request should be readable by peer");
+        line
+    });
+
+    assert!(matches!(
+        serde_json::from_str::<crate::protocol::Request>(&line)
+            .expect("catalog request should deserialize"),
+        crate::protocol::Request::GetModelCatalog { .. }
+    ));
+}
+
 /// The dispatcher must be a no-op when no effort variant was staged (plain
 /// model rows without an effort suffix).
 #[test]
